@@ -2,23 +2,34 @@ using System;
 
 namespace TANREN_Metsuke.Services;
 
-// Weight helper class, used mostly to convert weight from kg to lb for display purposes, and to format the display string
+// turns the saved kg into the selected unit and formats it. Must match WeightUnits.kt in TANREN Kiroku
 public static class WeightHelper
 {
-    private const double LbPerKg = 2.20462;
-
-    public static double ToDisplay(double kg, bool imperial) => imperial ? Math.Round(kg * LbPerKg, 2) : Math.Round(kg, 2);
+    private const double KgPerLb = 0.45359237;
+    // older Kiroku versions saved pounds as kg with 2 decimals, that's how 135 lb came back as 134.99
+    private const double OldRoundingErrorLb = 0.012;
 
     public static string Unit(bool imperial) => imperial ? "lb" : "kg";
 
-    public static string Format(double kg, bool imperial)
+    // one weight. If the pounds are only off by that old rounding, snap to the quarter pound the user typed
+    public static double ToDisplayWeight(double kg, bool imperial)
     {
-        return $"{FormatValue(kg, imperial)} {Unit(imperial)}";
+        if (!imperial)
+            return Round(kg);
+        var pounds = kg / KgPerLb;
+        var quarter = Math.Round(pounds * 4) / 4;
+        return Math.Abs(pounds - quarter) <= OldRoundingErrorLb ? quarter : Round(pounds);
     }
 
-    public static string FormatValue(double kg, bool imperial)
-    {
-        double v = ToDisplay(kg, imperial);
-        return Math.Abs(v - Math.Round(v)) < 0.001 ? $"{v:F0}" : $"{v:F2}";
-    }
+    // total volume (weight x reps), we never snap this one
+    public static double ToDisplayVolume(double kg, bool imperial) => Round(imperial ? kg / KgPerLb : kg);
+
+    // up to 2 decimals, no extra zeros at the end
+    public static string FormatWeight(double kg, bool imperial) => $"{ToDisplayWeight(kg, imperial):0.##} {Unit(imperial)}";
+
+    // whole numbers with thousands separators
+    public static string FormatVolume(double kg, bool imperial) => $"{ToDisplayVolume(kg, imperial):N0} {Unit(imperial)}";
+
+    // Kotlin rounds a half up, .NET normally goes to the nearest even digit. Tell it to do the same as Kotlin
+    private static double Round(double value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 }

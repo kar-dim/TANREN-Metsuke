@@ -43,6 +43,14 @@
       <Setter Property="Foreground" Value="{StaticResource TextHover}"/>
     </Style>
 
+    <!-- Message shown instead of an empty chart -->
+    <Style Selector="TextBlock.no-data">
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+    </Style>
+
     <!-- Range radio buttons -->
     <Style Selector="RadioButton.range-btn">
       <Setter Property="Cursor" Value="Hand"/>
@@ -95,7 +103,7 @@
           <CalendarDatePicker SelectedDate="{Binding CustomStartDate, Mode=TwoWay}"
                               PlaceholderText="From" Width="135" Height="30"
                               FontFamily="{StaticResource OxaniumFont}" FontSize="12" />
-          <TextBlock Text="—" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
+          <TextBlock Text="-" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" />
           <CalendarDatePicker SelectedDate="{Binding CustomEndDate, Mode=TwoWay}"
                               PlaceholderText="To" Width="135" Height="30"
                               FontFamily="{StaticResource OxaniumFont}" FontSize="12" />
@@ -120,26 +128,20 @@
                       HorizontalAlignment="Right" VerticalAlignment="Top"
                       Margin="0,6,6,0" Spacing="6">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-              <Ellipse Width="15" Height="15" Fill="#29B6F6"/>
+              <Ellipse Width="15" Height="15" Fill="{StaticResource AccentBrush}"/>
               <TextBlock Text="Primary" FontFamily="{StaticResource OxaniumFont}"
                          FontSize="18" Foreground="{StaticResource TextMuted}"
                          VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel IsVisible="{Binding HasSecondary}" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-              <Ellipse Width="15" Height="15" Fill="#FFD54F"/>
+              <Ellipse Width="15" Height="15" Fill="{StaticResource SecondaryBrush}"/>
               <TextBlock Text="With Secondary" FontFamily="{StaticResource OxaniumFont}"
                          FontSize="18" Foreground="{StaticResource TextMuted}"
                          VerticalAlignment="Center"/>
             </StackPanel>
           </StackPanel>
 
-          <Border IsVisible="{Binding !HasRadarData}"
-                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-            <TextBlock Text="No workout sessions in the selected period."
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       FontFamily="{StaticResource OxaniumFont}"
-                       FontSize="16" Foreground="{StaticResource TextMuted}"/>
-          </Border>
+          <TextBlock Classes="no-data" IsVisible="{Binding !HasRadarData}" Text="No workout sessions in the selected period."/>
         </Panel>
       </TabItem>
 
@@ -176,13 +178,7 @@
                                 LegendPosition="Hidden"
                                 Background="Transparent" />
 
-            <Border IsVisible="{Binding !HasExerciseData}"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-              <TextBlock Text="No data for this exercise in the selected period."
-                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                         FontFamily="{StaticResource OxaniumFont}"
-                         FontSize="16" Foreground="{StaticResource TextMuted}"/>
-            </Border>
+            <TextBlock Classes="no-data" IsVisible="{Binding !HasExerciseData}" Text="No data for this exercise in the selected period."/>
           </Panel>
 
         </Grid>
@@ -200,13 +196,7 @@
                                 LegendPosition="Hidden"
                                 Background="Transparent" />
 
-            <Border IsVisible="{Binding !HasWorkoutData}"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-              <TextBlock Text="No workout sessions in the selected period."
-                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                         FontFamily="{StaticResource OxaniumFont}"
-                         FontSize="16" Foreground="{StaticResource TextMuted}"/>
-            </Border>
+            <TextBlock Classes="no-data" IsVisible="{Binding !HasWorkoutData}" Text="No workout sessions in the selected period."/>
           </Panel>
 
           <Border Grid.Row="1" IsVisible="{Binding HasWorkoutData}"
@@ -231,13 +221,7 @@
                                 LegendPosition="Hidden"
                                 Background="Transparent" />
 
-            <Border IsVisible="{Binding !HasWeeklyData}"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-              <TextBlock Text="No workout sessions in the selected period."
-                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                         FontFamily="{StaticResource OxaniumFont}"
-                         FontSize="16" Foreground="{StaticResource TextMuted}"/>
-            </Border>
+            <TextBlock Classes="no-data" IsVisible="{Binding !HasWeeklyData}" Text="No workout sessions in the selected period."/>
           </Panel>
         </Grid>
       </TabItem>

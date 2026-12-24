@@ -7,15 +7,16 @@ using Xunit;
 
 namespace TANREN_Metsuke.Tests;
 
-// Exercise the real HTTP parser and transfer handlers without depending on Windows TLS services.
+// tests the real HTTP code, without needing Windows TLS
 public sealed class HttpProtocolTests
 {
-    // Separate input and output buffers model a connection carrying one or more HTTP requests.
+    // fake connection, one buffer for what comes in and one for what goes out. Can have many requests in it
     private sealed class DuplexStream(string requests) : Stream
     {
         private readonly MemoryStream input = new(Encoding.UTF8.GetBytes(requests));
         private readonly MemoryStream output = new();
         public string Response => Encoding.UTF8.GetString(output.ToArray());
+        public long UnreadBytes => input.Length - input.Position;
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => true;
@@ -32,7 +33,7 @@ public sealed class HttpProtocolTests
         protected override void Dispose(bool disposing) { input.Dispose(); output.Dispose(); base.Dispose(disposing); }
     }
 
-    // Content-Length uses the byte count because JSON can include non-ASCII text.
+    // Content-Length is in bytes, because the JSON can have non-ASCII text
     private static string Request(string path, string body = "", string token = "test-token", string extraHeaders = "", string method = "POST") =>
         $"{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n{extraHeaders}\r\n{body}";
 
@@ -42,6 +43,8 @@ public sealed class HttpProtocolTests
         await server.HandleHttpConnectionAsync(stream, CancellationToken.None);
         return stream.Response;
     }
+    private static string Manifest(params SyncFileMetadata[] files) => JsonSerializer.Serialize(new { protocolVersion = 2, complete = true, files });
+    private static string SessionId(string response) => JsonDocument.Parse(ResponseBody(response)).RootElement.GetProperty("sessionId").GetString()!;
     private static string ResponseBody(string response) => response[(response.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4)..];
     private static X509Certificate2 Certificate()
     {
@@ -125,7 +128,67 @@ public sealed class HttpProtocolTests
         using var data = new TestData();
         using var cert = Certificate();
         using var server = new SyncServer("127.0.0.1", "test-token", cert, () => data.Workouts, _ => { }, () => { });
-        Assert.StartsWith("HTTP/1.1 413", await Send(server, "POST /sync/upload HTTP/1.1\r\nContent-Length: 8388609\r\n\r\n"));
+        Assert.StartsWith("HTTP/1.1 413", await Send(server, "POST /sync/upload HTTP/1.1\r\nAuthorization: Bearer test-token\r\nContent-Length: 8388609\r\n\r\n"));
+    }
+
+    [Theory]
+    [InlineData("Authorization: Bearer wrong-token\r\n")]
+    [InlineData("")]
+    public async Task UnauthorizedRequestsAreRejectedWithoutReadingTheBody(string authorization)
+    {
+        using var data = new TestData();
+        using var cert = Certificate();
+        using var server = new SyncServer("127.0.0.1", "test-token", cert, () => data.Workouts, _ => { }, () => { });
+        var body = new string('x', 100_000);
+        using var stream = new DuplexStream($"POST /sync/upload HTTP/1.1\r\n{authorization}Content-Length: {body.Length}\r\n\r\n{body}");
+        await server.HandleHttpConnectionAsync(stream, CancellationToken.None);
+        Assert.StartsWith("HTTP/1.1 401", stream.Response);
+        Assert.Equal(body.Length, stream.UnreadBytes);
+        Assert.False(server.IsTransferActive); // a stranger can't keep the server running
+    }
+
+    [Fact]
+    public async Task ServerStaysActiveWhileThePhoneAsksToConfirmRemovals()
+    {
+        using var data = new TestData();
+        data.Write("2026-10-05.json", TestData.Workout("2026-10-05"));
+        using var cert = Certificate();
+        var statuses = new List<string>();
+        using var server = new SyncServer("127.0.0.1", "test-token", cert, () => data.Workouts, statuses.Add, () => { })
+        {
+            TransferIdleLimit = TimeSpan.Zero,
+            RemovalConfirmationLimit = TimeSpan.FromSeconds(1),
+            CompletionRetryWindow = TimeSpan.Zero
+        };
+        var keep = TestData.Metadata("2026-10-05.json", TestData.Workout("2026-10-05"));
+        await Send(server, Request("/sync/manifest", Manifest(keep)));
+        Assert.False(server.IsTransferActive); // nothing gets removed, it's just the normal limit
+
+        await Send(server, Request("/sync/manifest", Manifest()));
+        Assert.True(server.IsTransferActive);
+        Assert.Equal("Waiting for confirmation on the phone: 1 file(s) would be removed from this PC.", statuses.Last());
+        Assert.True(SpinWait.SpinUntil(() => !server.IsTransferActive, TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task CancelledRemovalKeepsTheDataAndANewManifestReplacesTheSession()
+    {
+        using var data = new TestData();
+        var original = TestData.Workout("2026-10-05");
+        var added = TestData.Workout("2026-10-06");
+        data.Write("2026-10-05.json", original);
+        using var cert = Certificate();
+        using var server = new SyncServer("127.0.0.1", "test-token", cert, () => data.Workouts, _ => { }, () => { });
+        // the user says no on the phone and nothing else gets sent after this manifest
+        var abandoned = SessionId(await Send(server, Request("/sync/manifest", Manifest(TestData.Metadata("2026-10-06.json", added)))));
+        Assert.Equal(original, File.ReadAllText(Path.Combine(data.Workouts, "2026-10-05.json")));
+
+        var both = Manifest(TestData.Metadata("2026-10-05.json", original), TestData.Metadata("2026-10-06.json", added));
+        var next = SessionId(await Send(server, Request("/sync/manifest", both)));
+        Assert.StartsWith("HTTP/1.1 409", await Send(server, Request("/sync/complete", JsonSerializer.Serialize(new { sessionId = abandoned }))));
+        Assert.StartsWith("HTTP/1.1 200", await Send(server, Request("/sync/upload", $"{{\"sessionId\":\"{next}\",\"filename\":\"2026-10-06.json\",\"content\":{added}}}")));
+        Assert.StartsWith("HTTP/1.1 200", await Send(server, Request("/sync/complete", JsonSerializer.Serialize(new { sessionId = next }))));
+        Assert.Equal(2, new JsonWorkoutRepository(data.Workouts).LoadAll().Count);
     }
 
     [Fact]

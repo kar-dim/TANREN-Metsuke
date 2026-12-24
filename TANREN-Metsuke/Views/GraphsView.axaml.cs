@@ -10,11 +10,10 @@ namespace TANREN_Metsuke.Views;
 
 public partial class GraphsView : UserControl
 {
-    // a press that moves less than this (in pixels) between down and up counts as a click, not a pan
+    // if the mouse moves less than this (in pixels) between press and release it's a click, not a pan
     private const double ClickThreshold = 5;
 
     private GraphsViewModel? viewModel;
-    private Action<WorkoutSession>? handler;
     private Point workoutPressPosition;
 
     public GraphsView()
@@ -22,8 +21,8 @@ public partial class GraphsView : UserControl
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
 
-        // runs before the chart's pan handling, we clear any pending bar before
-        // ChartPointPointerDown records the one under the cursor (the release decides click vs pan)
+        // runs before the chart handles the pan. We forget the old bar here, then ChartPointPointerDown
+        // saves the one under the cursor (on release we see if it was a click or a pan)
         WorkoutChart.AddHandler(PointerPressedEvent, OnWorkoutPointerPressed, RoutingStrategies.Tunnel);
         WorkoutChart.AddHandler(PointerReleasedEvent, OnWorkoutPointerReleased, RoutingStrategies.Bubble);
     }
@@ -43,26 +42,20 @@ public partial class GraphsView : UserControl
             viewModel?.ClearPendingWorkoutClick();
     }
 
-    // unsubscribes from the old view model, then adds the WorkoutSessionClicked event on the new one
-    // clicking a bar opens the WorkoutDetailWindow without leaking handlers across view model rebuilds
+    // unsubscribe from the old view model first, the handlers would leak if it ever gets replaced
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (viewModel != null && handler != null)
-            viewModel.WorkoutSessionClicked -= handler;
-
+        viewModel?.WorkoutSessionClicked -= OpenWorkoutDetail;
         viewModel = DataContext as GraphsViewModel;
+        viewModel?.WorkoutSessionClicked += OpenWorkoutDetail;
+    }
 
-        if (viewModel != null)
-        {
-            handler = session =>
-            {
-                var dialog = new WorkoutDetailWindow(session, viewModel!.Imperial);
-                if (TopLevel.GetTopLevel(this) is Window owner)
-                    dialog.ShowDialog(owner);
-                else
-                    dialog.Show();
-            };
-            viewModel.WorkoutSessionClicked += handler;
-        }
+    private void OpenWorkoutDetail(WorkoutSession session)
+    {
+        var dialog = new WorkoutDetailWindow(session, viewModel?.Imperial ?? false);
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            dialog.ShowDialog(owner);
+        else
+            dialog.Show();
     }
 }

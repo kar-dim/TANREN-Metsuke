@@ -8,7 +8,7 @@ using Xunit;
 
 namespace TANREN_Metsuke.Tests;
 
-// Check chart totals, date ranges and records against small workouts with known results.
+// checks chart totals, date ranges and records with small workouts where we know the answer
 public sealed class AnalyticsTests
 {
     static AnalyticsTests() => LiveCharts.Configure(config => config.AddSkiaSharp().AddDefaultMappers());
@@ -97,6 +97,75 @@ public sealed class AnalyticsTests
         Assert.True(graph.HasRadarData);
         Assert.Equal(1, Assert.IsType<PolarLineSeries<double>>(graph.RadarSeries.Last()).Values!.ElementAt(1));
         Assert.Equal(1, new RecordsViewModel(sessions).TotalExercisesTracked);
+    }
+
+    [Fact]
+    public void CustomRangeStartsAtTheFirstWorkoutEvenWhenDataLoadsLater()
+    {
+        // the app makes the charts empty and loads the files later
+        var graph = new GraphsViewModel([]);
+        var first = DateOnly.FromDateTime(DateTime.Today).AddDays(-200);
+        var old = new WorkoutSession { Date = first, Entries = [Entry("bench_press")] };
+        graph.UpdateSessions([old, Session(Entry("bench_press"))]);
+        Assert.Equal(first.ToDateTime(TimeOnly.MinValue), graph.CustomStartDate);
+        Assert.Equal(DateTime.Today, graph.CustomEndDate);
+        graph.IsRangeCustom = true;
+        Assert.Equal(2, Assert.IsType<ColumnSeries<DateTimePoint>>(Assert.Single(graph.WorkoutSeries)).Values!.Count);
+    }
+
+    [Fact]
+    public void VolumeAxisNameOnlyChangesItsUnit()
+    {
+        var graph = new GraphsViewModel([Session(Entry("bench_press"))]);
+        Assert.Equal("Load Volume (kg)", graph.WorkoutYAxes[0].Name);
+        graph.UpdateImperial(true);
+        Assert.Equal("Load Volume (lb)", graph.WorkoutYAxes[0].Name);
+        Assert.Equal("Load Volume (lb)", graph.WeeklyYAxes[0].Name);
+    }
+
+    // the 2 ways Kiroku has saved a weight typed in pounds
+    private static double OldKg(double lb) => Math.Round(lb * 0.453592, 2, MidpointRounding.AwayFromZero);
+    private static double NewKg(double lb) => Math.Round(lb * 0.45359237, 4, MidpointRounding.AwayFromZero);
+
+    [Fact]
+    public void EveryQuarterPoundIsShownExactlyInBothStorageFormats()
+    {
+        for (var lb = 0.25; lb <= 1000; lb += 0.25)
+        {
+            Assert.Equal(lb, WeightHelper.ToDisplayWeight(OldKg(lb), imperial: true));
+            Assert.Equal(lb, WeightHelper.ToDisplayWeight(NewKg(lb), imperial: true));
+        }
+        Assert.Equal(44.09, WeightHelper.ToDisplayWeight(20, imperial: true));
+        Assert.Equal(82.5, WeightHelper.ToDisplayWeight(82.5, imperial: false));
+        Assert.Equal(61.25, WeightHelper.ToDisplayWeight(61.245, imperial: false)); // rounds a half up like Kotlin
+        var graph = new GraphsViewModel([Session(Entry("bench_press", 10, OldKg(135)))], imperial: true);
+        Assert.Equal(135, ExerciseValue(graph));
+        graph.IsVolume = true;
+        Assert.Equal(1349.89, ExerciseValue(graph)); // volumes don't snap
+    }
+
+    private static ExercisePersonalRecord RecordOf(params WorkoutEntry[] onePerDay)
+    {
+        var start = new DateOnly(2026, 10, 1);
+        var sessions = onePerDay.Select((entry, i) => new WorkoutSession { Date = start.AddDays(i), Entries = [entry] }).ToList();
+        return Assert.Single(PersonalRecordCalculator.Compute(sessions)[MuscleGroup.Chest]);
+    }
+
+    [Fact]
+    public void TheSamePoundWeightInTheNewFormatIsNotANewRecord()
+    {
+        var first = new DateOnly(2026, 10, 1);
+        for (var lb = 0.25; lb <= 1000; lb += 0.25)
+        {
+            var same = RecordOf(Entry("bench_press", 10, OldKg(lb)), Entry("bench_press", 10, NewKg(lb)));
+            Assert.All([same.BestWeight!.Date, same.BestSet!.Date, same.BestReps.Date, same.BestSession!.Date], date => Assert.Equal(first, date));
+
+            var heavier = RecordOf(Entry("bench_press", 10, OldKg(lb)), Entry("bench_press", 10, NewKg(lb + 0.25)));
+            Assert.All([heavier.BestWeight!.Date, heavier.BestSet!.Date, heavier.BestReps.Date, heavier.BestSession!.Date], date => Assert.Equal(first.AddDays(1), date));
+        }
+        // same weight still needs more reps, and same volume with fewer reps (135 x 10, 270 x 5) is not a new record
+        Assert.Equal(12, RecordOf(Entry("bench_press", 10, NewKg(135)), Entry("bench_press", 12, OldKg(135))).BestWeight!.Reps);
+        Assert.Equal(first, RecordOf(Entry("bench_press", 10, OldKg(135)), Entry("bench_press", 5, NewKg(270))).BestSet!.Date);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 ﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:TANREN_Metsuke.ViewModels"
+             xmlns:views="clr-namespace:TANREN_Metsuke.Views"
              xmlns:models="clr-namespace:TANREN_Metsuke.Models"
              x:Class="TANREN_Metsuke.Views.RecordsView"
              x:DataType="vm:RecordsViewModel">
@@ -8,7 +9,7 @@
   <Grid RowDefinitions="Auto,*,Auto" Margin="20">
 
     <!-- Header -->
-    <TextBlock x:Name="HeaderText" Grid.Row="0"
+    <TextBlock Text="{Binding TotalExercisesTracked, StringFormat='{}{0} exercises tracked'}" Grid.Row="0"
                FontSize="16" Foreground="{StaticResource TextDim}"
                HorizontalAlignment="Center" VerticalAlignment="Center"
                Margin="0,0,0,10"/>
@@ -16,7 +17,7 @@
     <!-- Human body viewbox -->
     <Viewbox x:Name="BodyViewbox" Grid.Row="1" Stretch="Uniform" StretchDirection="Both">
       <Grid Width="1000" Height="1000">
-        <Image Source="/Assets/body.png" Stretch="Fill" IsHitTestVisible="False" />
+        <Image Source="{x:Static views:BodyMapHelper.BodyImage}" Stretch="Fill" IsHitTestVisible="False" />
         <Canvas x:Name="OverlayCanvas" Width="1000" Height="1000" />
       </Grid>
     </Viewbox>
@@ -108,7 +109,6 @@
             Padding="12,8" Margin="0,10,0,0"
             HorizontalAlignment="Center">
       <TextBlock x:Name="HoverInfo"
-                 Text="Hover over a muscle group, click to see personal records"
                  FontSize="13" Foreground="{StaticResource TextSubtle}"
                  HorizontalAlignment="Center" TextWrapping="Wrap"/>
     </Border>

@@ -8,12 +8,12 @@ using System.Text.Json;
 
 namespace TANREN_Metsuke.Services;
 
-// Hashes decide which files changed, timestamps are kept as part of the transfer contract.
+// the hash tells us which files changed, the timestamp is just part of the protocol
 public sealed record SyncFileMetadata(string Filename, long Modified, string Hash);
-// Deleted counts planned removals, live files remain untouched until completion.
+// Deleted = how many files will be removed, we don't touch the real files until the end
 public sealed record SyncManifestResult(string SessionId, string[] Needed, int Deleted);
 
-// Used under the server's request gate. Files remain staged until every requested hash has arrived.
+// the server calls this for one request at a time. Files wait in a temp folder until all of them are here
 public sealed class SyncBatchStore(string folder) : IDisposable
 {
     private Dictionary<string, string>? expected;
@@ -22,10 +22,11 @@ public sealed class SyncBatchStore(string folder) : IDisposable
     private string? sessionId;
     private bool committed;
     private readonly string transaction = WorkoutStorage.TransactionFolder(folder);
+    private readonly string uploads = Path.Combine(WorkoutStorage.TransactionFolder(folder), "uploads");
 
     public SyncManifestResult Begin(IReadOnlyList<SyncFileMetadata> files)
     {
-        // Reject an invalid manifest before discarding an existing staging batch.
+        // check the whole manifest first, a bad one shouldn't throw away a transfer we already have
         var manifest = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var file in files)
         {
@@ -37,20 +38,21 @@ public sealed class SyncBatchStore(string folder) : IDisposable
         {
             Abort();
             Directory.CreateDirectory(folder);
-            Directory.CreateDirectory(Path.Combine(transaction, "uploads"));
+            Directory.CreateDirectory(uploads);
             expected = manifest;
             committed = false;
             sessionId = Guid.NewGuid().ToString("N");
-            received.Clear();
             foreach (var (name, hash) in manifest)
             {
                 var local = Path.Combine(folder, name);
-                if (File.Exists(local) && ComputeHash(local) == hash)
-                {
-                    // Matching bytes still need to be structurally valid.
-                    WorkoutJson.Validate(name, File.ReadAllText(local));
-                    received.Add(name);
-                }
+                if (!File.Exists(local))
+                    continue;
+                var bytes = File.ReadAllBytes(local);
+                if (ComputeHash(bytes) != hash)
+                    continue;
+                // same bytes, but the file can still be broken. Check it too
+                WorkoutJson.Validate(name, Encoding.UTF8.GetString(bytes));
+                received.Add(name);
             }
             deleted = Directory.EnumerateFiles(folder, "*.json")
                 .Count(f => WorkoutJson.IsSyncableFilename(Path.GetFileName(f)) && !manifest.ContainsKey(Path.GetFileName(f)));
@@ -70,18 +72,18 @@ public sealed class SyncBatchStore(string folder) : IDisposable
                 throw new InvalidOperationException("Send a manifest before uploading requested files.");
             if (content.ValueKind == JsonValueKind.Undefined)
                 throw new InvalidDataException("Missing file content.");
-            // Hash the exact JSON content bytes sent by the phone, formatting affects the hash.
+            // hash exactly what the phone sent, even an extra space changes the hash
             var json = content.GetRawText();
             WorkoutJson.Validate(filename, json);
             var bytes = Encoding.UTF8.GetBytes(json);
-            if (Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() != hash)
+            if (ComputeHash(bytes) != hash)
                 throw new InvalidDataException("File content does not match the manifest hash. Restart sync with a fresh manifest.");
-            // A repeated accepted upload is safe when the phone retries after losing a response.
+            // the phone sends the same file again if it didn't get our reply, that's fine
             if (received.Contains(filename))
                 return;
-            var destination = Path.Combine(transaction, "uploads", filename);
+            var destination = Path.Combine(uploads, filename);
             var temporary = destination + ".tmp";
-            // Publish the staged file only after its temporary write succeeds.
+            // write to a temp file first, rename it only if the write worked
             File.WriteAllBytes(temporary, bytes);
             File.Move(temporary, destination, overwrite: true);
             received.Add(filename);
@@ -93,17 +95,17 @@ public sealed class SyncBatchStore(string folder) : IDisposable
         lock (WorkoutStorage.Gate)
         {
             CheckSession(id);
-            // Completion retries must not replace the data or trigger another reload.
+            // the phone can ask to complete twice, don't replace the data or reload again
             if (committed)
                 return false;
             if (received.Count != expected!.Count)
                 throw new InvalidOperationException("The transfer is incomplete. Upload every needed file before completing it.");
-            // Recheck staged and unchanged local files in case their bytes changed during transfer.
+            // check all the files once more, something could have changed during the transfer
             foreach (var (name, hash) in expected)
             {
-                var staged = Path.Combine(transaction, "uploads", name);
+                var staged = Path.Combine(uploads, name);
                 var path = File.Exists(staged) ? staged : Path.Combine(folder, name);
-                if (!File.Exists(path) || ComputeHash(path) != hash)
+                if (!File.Exists(path) || ComputeHash(File.ReadAllBytes(path)) != hash)
                     throw new InvalidDataException("Files changed during sync. Send a fresh manifest.");
             }
             var changed = Commit();
@@ -120,14 +122,13 @@ public sealed class SyncBatchStore(string folder) : IDisposable
 
     private bool Commit()
     {
-        var uploads = Path.Combine(transaction, "uploads");
         var changed = Directory.EnumerateFiles(uploads, "*.json").Any() || deleted > 0;
         if (!changed)
             return false;
         var next = Path.Combine(transaction, "next");
         if (Directory.Exists(next))
             Directory.Delete(next, recursive: true);
-        // Prepare the full replacement first, preserving files outside the sync contract.
+        // build the whole new folder first, and keep the files that sync doesn't care about
         CopyDirectory(folder, next);
         foreach (var path in Directory.EnumerateFiles(next, "*.json"))
             if (WorkoutJson.IsSyncableFilename(Path.GetFileName(path)) && !expected!.ContainsKey(Path.GetFileName(path)))
@@ -135,7 +136,7 @@ public sealed class SyncBatchStore(string folder) : IDisposable
         foreach (var path in Directory.EnumerateFiles(uploads, "*.json"))
             File.Copy(path, Path.Combine(next, Path.GetFileName(path)), overwrite: true);
 
-        // Readers share the storage lock, recovery can restore the old folder if the swap is interrupted.
+        // readers use the same lock. If we get cut off in the middle of the swap, Recover puts the old folder back
         var previous = Path.Combine(transaction, "previous");
         Directory.Move(folder, previous);
         try { Directory.Move(next, folder); }
@@ -144,7 +145,7 @@ public sealed class SyncBatchStore(string folder) : IDisposable
             Directory.Move(previous, folder);
             throw;
         }
-        // Retain the whole prior snapshot. If archiving fails, Recover archives it on the next load/start.
+        // keep the whole old folder as a backup. If this fails, Recover does it on the next load/start
         try { WorkoutStorage.ArchivePrevious(folder, previous); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -156,7 +157,7 @@ public sealed class SyncBatchStore(string folder) : IDisposable
         Directory.CreateDirectory(destination);
         foreach (var item in new DirectoryInfo(source).EnumerateFileSystemInfos())
         {
-            // Avoid following links into folders outside the workout snapshot.
+            // don't follow links, they can point outside the workouts folder
             if (item.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException("The workout directory cannot contain symbolic links.");
             var target = Path.Combine(destination, item.Name);
@@ -167,15 +168,11 @@ public sealed class SyncBatchStore(string folder) : IDisposable
         }
     }
 
-    private static string ComputeHash(string path)
-    {
-        using var file = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
-    }
+    private static string ComputeHash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     private void Abort()
     {
-        // Restore or archive any retained live snapshot before removing temporary transfer files.
+        // if an old folder is still in there, save it first, then delete the temp files
         WorkoutStorage.Recover(folder);
         if (Directory.Exists(transaction))
             Directory.Delete(transaction, recursive: true);

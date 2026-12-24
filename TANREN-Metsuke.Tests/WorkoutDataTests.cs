@@ -5,7 +5,7 @@ using Xunit;
 
 namespace TANREN_Metsuke.Tests;
 
-// Check that invalid files are rejected while valid zero-load sets remain usable.
+// bad files must be rejected, but sets with 0 weight are fine
 public sealed class WorkoutDataTests
 {
     [Theory]
@@ -24,6 +24,10 @@ public sealed class WorkoutDataTests
     [InlineData("{\"date\":\"2026-10-06\",\"entries\":[{\"exerciseId\":\"bench_press\",\"sets\":null}]}")]
     [InlineData("{\"date\":\"2026-10-06\",\"entries\":[{\"exerciseId\":\"bench_press\",\"sets\":[{\"reps\":10}]}]}")]
     [InlineData("{\"date\":\"2026-10-06\",\"entries\":[null]}")]
+    [InlineData("{\"entries\":[]}")]
+    [InlineData("{\"date\":\"2026-10-06\",\"entries\":[{\"sets\":[]}]}")]
+    [InlineData("{\"date\":\"2026-10-06\",\"entries\":[{\"exerciseId\":\"bench_press\"}]}")]
+    [InlineData("{\"date\":\"2026-10-06\",\"entries\":[{\"exerciseId\":\"bench_press\",\"sets\":[{\"kg\":10}]}]}")]
     public void InvalidWorkoutsAreRejected(string json) => Assert.ThrowsAny<Exception>(() => WorkoutJson.ReadWorkout("2026-10-06.json", json));
 
     [Theory]
@@ -77,4 +81,17 @@ public sealed class WorkoutDataTests
     [InlineData("172.32.1.1", false)]
     public void LanDetectionNeverAdvertisesLoopback(string address, bool usable) =>
         Assert.Equal(usable, LanAddressDetector.IsLanAddress(IPAddress.Parse(address)));
+
+    [Fact]
+    public void AdaptersWithAGatewayComeBeforeVirtualSwitches()
+    {
+        var ranked = LanAddressDetector.Rank(
+        [
+            new("172.20.0.1", "vEthernet (WSL)", Physical: true, HasGateway: false),
+            new("10.8.0.2", "A VPN", Physical: false, HasGateway: true),
+            new("192.168.1.20", "Wi-Fi", Physical: true, HasGateway: true),
+            new("192.168.56.1", "Ethernet 2", Physical: true, HasGateway: false),
+        ]);
+        Assert.Equal(["Wi-Fi", "A VPN", "Ethernet 2", "vEthernet (WSL)"], ranked.Select(a => a.AdapterName));
+    }
 }

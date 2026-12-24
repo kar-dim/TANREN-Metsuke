@@ -13,12 +13,12 @@ using Xunit;
 
 namespace TANREN_Metsuke.Tests;
 
-// Load real view resources on the headless platform without starting desktop storage or sync.
+// test app with the real styles but no real windows, storage or sync
 public sealed class UiTestApplication : Application
 {
     public override void Initialize()
     {
-        // Load real resources without starting the production application's storage or sync lifecycle.
+        // take the styles from the real app, but don't run its startup code (it would load the user's real data)
         var source = new App();
         source.Initialize();
         var resources = source.Resources;
@@ -31,7 +31,7 @@ public sealed class UiTestApplication : Application
         .UseHeadless(new AvaloniaHeadlessPlatformOptions());
 }
 
-// Check actual view templates and layout so model tests cannot hide binding or virtualization problems.
+// tests the real views, to catch binding and virtualization problems that the model tests can't see
 public sealed class ViewTests
 {
     [Fact]
@@ -49,7 +49,7 @@ public sealed class ViewTests
             var view = new SummaryView { DataContext = new SummaryViewModel(workouts, 0.5) };
             var window = new Window { Width = 1200, Height = 800, Content = view };
             window.Show();
-            // Open the history panel without pointer input and count only rows created for the visible area.
+            // open the history panel from code and count the rows, only the visible ones should be created
             var list = view.FindControl<ListBox>("DetailDaysList")!;
             list.ItemsSource = ((SummaryViewModel)view.DataContext!).CreateDetailViewModel(MuscleGroup.Chest).Days;
             view.FindControl<Border>("DetailPanel")!.Width = 500;

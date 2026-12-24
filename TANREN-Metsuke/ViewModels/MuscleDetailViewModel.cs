@@ -6,7 +6,7 @@ using TANREN_Metsuke.Services;
 
 namespace TANREN_Metsuke.ViewModels;
 
-// ViewModel for displaying workout history for a specific muscle group
+// view model for the workout history of one muscle group
 public class MuscleDetailViewModel : ViewModelBase
 {
     public string Title { get; }
@@ -20,7 +20,7 @@ public class MuscleDetailViewModel : ViewModelBase
         bool imperial = false)
     {
         Title = $"{muscle} | Workout History";
-        TotalVolumeDisplay = $"Total volume: {WeightHelper.ToDisplay(totalVolume, imperial):N0} {WeightHelper.Unit(imperial)}";
+        TotalVolumeDisplay = $"Total volume: {WeightHelper.FormatVolume(totalVolume, imperial)}";
 
         Days = [.. history
             .GroupBy(h => h.Date)

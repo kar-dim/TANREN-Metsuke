@@ -3,7 +3,7 @@ using Xunit;
 
 namespace TANREN_Metsuke.Tests;
 
-// Check staged transfers, backups and crash recovery using disposable workout folders.
+// tests the transfers, the backups and the recovery after a crash, all in throwaway folders
 public sealed class SyncBatchTests
 {
     [Fact]
@@ -191,6 +191,33 @@ public sealed class SyncBatchTests
         var workouts = new JsonWorkoutRepository(data.Workouts).LoadAll();
         Assert.Single(workouts);
         Assert.Equal(json, File.ReadAllText(Path.Combine(data.Workouts, "2026-10-06.json")));
+    }
+
+    [Theory]
+    [InlineData(2025)]
+    [InlineData(2099)] // backups from when the clock was wrong must not push out the new one
+    public void OnlyTheNewestBackupsAreKeptAndTheNewOneAlwaysSurvives(int year)
+    {
+        using var data = new TestData();
+        var backups = Path.Combine(data.Root, "sync-backups");
+        var old = Enumerable.Range(1, 25).Select(day => $"{year}01{day:00}-120000-{Guid.NewGuid():N}").ToArray();
+        string[] foreign = ["my own copy", "20250101-120000", $"20250101-120000-{Guid.NewGuid():N}-renamed"];
+        foreach (var name in old.Concat(foreign))
+            Directory.CreateDirectory(Path.Combine(backups, name));
+        var original = TestData.Workout("2026-10-06", kg: 20);
+        var changed = TestData.Workout("2026-10-06", kg: 40);
+        data.Write("2026-10-06.json", original);
+
+        using var store = new SyncBatchStore(data.Workouts);
+        var batch = store.Begin([TestData.Metadata("2026-10-06.json", changed)]);
+        store.Upload(batch.SessionId, "2026-10-06.json", TestData.Content(changed));
+        Assert.True(store.Complete(batch.SessionId));
+
+        var names = Directory.GetDirectories(backups).Select(path => Path.GetFileName(path)!).ToList();
+        Assert.All(foreign, name => Assert.Contains(name, names));
+        var created = Assert.Single(names.Except(old).Except(foreign));
+        Assert.Equal(original, File.ReadAllText(Path.Combine(backups, created, "2026-10-06.json")));
+        Assert.Equal(old.TakeLast(WorkoutStorage.MaxBackups - 1), names.Intersect(old).Order());
     }
 
     [Fact]

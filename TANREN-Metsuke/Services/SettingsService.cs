@@ -3,7 +3,7 @@ using TANREN_Metsuke.Models;
 
 namespace TANREN_Metsuke.Services;
 
-// Main settings service for loading and saving application settings to an INI file.
+// loads and saves the app settings in an INI file
 public static class SettingsService
 {
     private static readonly string SettingsPath = Path.Combine(AppPaths.BaseDir, "settings.ini");

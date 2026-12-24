@@ -1,4 +1,4 @@
 using System.Runtime.CompilerServices;
 
-// Let regression tests exercise the real HTTP handler without making it part of the public API.
+// so the tests can use the internal stuff (like the HTTP handler) without making it public
 [assembly: InternalsVisibleTo("TANREN-Metsuke.Tests")]

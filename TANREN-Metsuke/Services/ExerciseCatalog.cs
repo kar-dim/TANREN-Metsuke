@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using TANREN_Metsuke.Models;
 
 namespace TANREN_Metsuke.Services;
@@ -722,11 +721,8 @@ public static class ExerciseCatalog
 
     private static readonly Dictionary<string, ExerciseDefinition> builtinById = exercises.ToDictionary(e => e.Id);
     private static Dictionary<string, ExerciseDefinition> lookup = builtinById;
-    private static IReadOnlyList<ExerciseDefinition> all = exercises;
 
     public static ExerciseDefinition? Get(string id) => lookup.GetValueOrDefault(id);
-
-    public static IReadOnlyList<ExerciseDefinition> All => all;
 
     // loads custom exercises from a JSON file, if it doesn't exist or is invalid, it falls back to the default exercises only
     public static List<ExerciseDefinition> ReadCustomExercises(string folder, Action<string>? onWarning = null)
@@ -738,34 +734,18 @@ public static class ExerciseCatalog
         {
             return WorkoutJson.ReadCustomExercises(File.ReadAllText(path));
         }
-        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             onWarning?.Invoke($"Skipped custom exercises: {ex.Message}");
             return [];
         }
     }
 
-    public static void LoadCustomExercises() => SetCustomExercises(ReadCustomExercises(SettingsService.WorkoutsFolder));
-
     public static void SetCustomExercises(List<ExerciseDefinition> customExercises)
     {
-        customExercises = customExercises.Where(e => !builtinById.ContainsKey(e.Id)).ToList();
-
-        if (customExercises.Count == 0)
-        {
-            all = exercises;
-            lookup = builtinById;
-            return;
-        }
-
-        all = [.. exercises, .. customExercises];
-        // we add customs first then builtins, so that a builtin id always wins on collision
-        var merged = new Dictionary<string, ExerciseDefinition>();
-        foreach (var e in customExercises)
-            merged[e.Id] = e;
-        foreach (var e in exercises)
-            merged[e.Id] = e;
+        var merged = new Dictionary<string, ExerciseDefinition>(builtinById);
+        foreach (var exercise in customExercises)
+            merged.TryAdd(exercise.Id, exercise); // if the ids clash, the builtin one wins
         lookup = merged;
     }
-
 }

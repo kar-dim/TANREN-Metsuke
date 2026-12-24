@@ -10,30 +10,21 @@ using Xunit;
 
 namespace TANREN_Metsuke.Tests;
 
-// Run complete HTTPS transfers with certificate pinning and real local sockets.
+// full HTTPS transfers over real local sockets, with the certificate pinned
 [Trait("Category", "TlsIntegration")]
 public sealed class SyncServerTests
 {
-    private static X509Certificate2 Certificate()
-    {
-        using var key = RSA.Create(2048);
-        var request = new CertificateRequest("CN=Test Sync", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var ephemeral = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
-        // Schannel on Windows requires a CNG key container, as does the production certificate loader.
-        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.Exportable);
-    }
-
     private static HttpClient Client(SyncServer server, X509Certificate2 cert, Action? onHandshake = null)
     {
-        // Trust only this test server's certificate, matching the phone's QR pinning behavior.
-        var pin = SHA256.HashData(cert.RawData);
+        // trust only the certificate of this server, same as the phone does with the QR code
+        var pin = CertificateManager.Fingerprint(cert);
         var handler = new HttpClientHandler
         {
             SslProtocols = SslProtocols.Tls12,
             ServerCertificateCustomValidationCallback = (_, remote, _, _) =>
             {
                 onHandshake?.Invoke();
-                return remote != null && CryptographicOperations.FixedTimeEquals(pin, SHA256.HashData(remote.RawData));
+                return remote != null && pin == Convert.ToHexString(SHA256.HashData(remote.RawData)).ToLowerInvariant();
             }
         };
         var client = new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{server.Port}"), Timeout = TimeSpan.FromSeconds(10) };
@@ -48,7 +39,7 @@ public sealed class SyncServerTests
     public async Task TlsTransferReloadsExactlyOnceAndReusesConnection()
     {
         using var data = new TestData();
-        using var cert = Certificate();
+        using var cert = CertificateManager.Create();
         var reloads = 0;
         var handshakes = 0;
         using var server = new SyncServer("127.0.0.1", "test-token", cert, () => data.Workouts, _ => { }, () => Interlocked.Increment(ref reloads));
@@ -91,7 +82,7 @@ public sealed class SyncServerTests
         using var data = new TestData();
         var original = TestData.Workout("2026-10-06");
         data.Write("2026-10-06.json", original);
-        using var cert = Certificate();
+        using var cert = CertificateManager.Create();
         using var server = new SyncServer("127.0.0.1", "test-token", cert, () => data.Workouts, _ => { }, () => { });
         server.StartAccepting();
         using var client = Client(server, cert);
@@ -104,7 +95,7 @@ public sealed class SyncServerTests
     public async Task UnauthorizedRequestsCannotInterruptAnAuthenticatedBatch()
     {
         using var data = new TestData();
-        using var cert = Certificate();
+        using var cert = CertificateManager.Create();
         var reloads = 0;
         using var server = new SyncServer("127.0.0.1", "test-token", cert, () => data.Workouts, _ => { }, () => Interlocked.Increment(ref reloads));
         server.StartAccepting();

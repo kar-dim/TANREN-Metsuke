@@ -5,9 +5,12 @@ using System.Text.Json.Serialization;
 
 namespace TANREN_Metsuke.Models;
 
+// [JsonRequired] = if the field is missing we reject the file, instead of loading it as 0 or empty
 public class WorkoutSet
 {
+    [JsonRequired]
     public int Reps { get; set; }
+    [JsonRequired]
     public double Kg { get; set; }
 
     [JsonIgnore]
@@ -16,7 +19,9 @@ public class WorkoutSet
 
 public class WorkoutEntry
 {
+    [JsonRequired]
     public string ExerciseId { get; set; } = "";
+    [JsonRequired]
     public List<WorkoutSet> Sets { get; set; } = [];
 
     [JsonIgnore]
@@ -25,7 +30,9 @@ public class WorkoutEntry
 
 public class WorkoutSession
 {
+    [JsonRequired]
     public DateOnly Date { get; set; }
+    [JsonRequired]
     public List<WorkoutEntry> Entries { get; set; } = [];
 
     [JsonIgnore]

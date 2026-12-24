@@ -27,7 +27,7 @@
     </Style>
     <Style Selector="RadioButton.opt-btn:checked">
       <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-      <Setter Property="Foreground" Value="#07071A"/>
+      <Setter Property="Foreground" Value="{StaticResource SidebarBg}"/>
     </Style>
     <Style Selector="RadioButton.opt-btn:pointerover">
       <Setter Property="Background" Value="{StaticResource HoverBg}"/>
@@ -35,7 +35,7 @@
     </Style>
     <Style Selector="RadioButton.opt-btn:checked:pointerover">
       <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-      <Setter Property="Foreground" Value="#07071A"/>
+      <Setter Property="Foreground" Value="{StaticResource SidebarBg}"/>
     </Style>
 
   </UserControl.Styles>

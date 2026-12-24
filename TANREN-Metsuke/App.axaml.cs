@@ -22,6 +22,7 @@ public partial class App : Application
         // load workout sessions, settings and create the main view model
         var settings = SettingsService.Load();
         var mainVm = new MainViewModel([], settings);
+        _ = Task.Run(CertificateManager.DeleteLegacyFile);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
@@ -29,8 +30,9 @@ public partial class App : Application
             desktop.MainWindow = window;
             desktop.Exit += (_, _) =>
             {
+                if (settings.IsDirty)
+                    SettingsService.Save(settings);
                 mainVm.Dispose();
-                if (settings.IsDirty) SettingsService.Save(settings);
             };
             window.Opened += async (_, _) =>
             {

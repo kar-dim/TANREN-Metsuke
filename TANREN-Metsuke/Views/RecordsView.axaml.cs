@@ -20,24 +20,13 @@ public partial class RecordsView : BodyMapView
         AttachBodyMap();
     }
 
-    protected override void OnViewModelChanged()
-    {
-        currentVm?.RecordsChanged -= OnRecordsChanged;
-        currentVm = ViewModel;
-        currentVm?.RecordsChanged += OnRecordsChanged;
-        if (ViewModel != null)
-            HeaderText.Text = $"{ViewModel.TotalExercisesTracked} exercises tracked";
-    }
+    private int RecordCount(MuscleGroup group) => ViewModel?.GetRecords(group).Count ?? 0;
 
-    private RecordsViewModel? currentVm;
-    private void OnRecordsChanged() => RefreshOpenDetail();
-
-    protected override Color ColorForGroup(MuscleGroup group) =>
-        ViewModel != null && ViewModel.HasRecords(group) ? AccentColor : BodyMapHelper.MuscleInactive;
+    protected override Color ColorForGroup(MuscleGroup group) => RecordCount(group) > 0 ? AccentColor : BodyMapHelper.MuscleInactive;
 
     protected override string HoverTextFor(MuscleGroup group)
     {
-        var count = ViewModel?.RecordCount(group) ?? 0;
+        var count = RecordCount(group);
         return count == 0
             ? $"{group}  |  no exercises logged yet"
             : $"{group}  |  {count} exercise{(count == 1 ? "" : "s")} tracked  (click to view records)";
@@ -45,13 +34,11 @@ public partial class RecordsView : BodyMapView
 
     protected override string DefaultHoverText => "Hover over a muscle group (click to see personal records)";
 
-    protected override bool CanOpenDetail(MuscleGroup group) => ViewModel != null && ViewModel.HasRecords(group);
+    protected override bool CanOpenDetail(MuscleGroup group) => RecordCount(group) > 0;
 
     protected override void PopulateDetail(MuscleGroup group)
     {
-        if (ViewModel == null)
-            return;
         DetailTitle.Text = group.ToString();
-        ExerciseRecordsList.ItemsSource = ViewModel.GetRecords(group);
+        ExerciseRecordsList.ItemsSource = ViewModel?.GetRecords(group);
     }
 }

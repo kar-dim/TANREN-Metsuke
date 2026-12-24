@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 
 namespace TANREN_Metsuke.Services;
 
-// TLS HTTP/1.1 with bounded clients and keep-alive. Batch lifetime is independent of connections.
+// small HTTPS server (HTTP/1.1, keep-alive, only a few clients at once). A sync can use more than one connection
 public sealed class SyncServer : IDisposable
 {
     public const int ProtocolVersion = 2;
@@ -32,9 +32,23 @@ public sealed class SyncServer : IDisposable
     private readonly SyncBatchStore store;
     private Task? accepting;
     private int disposed;
+    private int activeRequests;
+    private long activeUntil;
+
+    // if the phone disappears halfway, stop waiting for it after this long
+    internal TimeSpan TransferIdleLimit { get; set; } = TimeSpan.FromMinutes(1);
+    // wait longer here, the phone sends nothing while it asks the user if it's ok to remove files from the PC
+    internal TimeSpan RemovalConfirmationLimit { get; set; } = TimeSpan.FromMinutes(10);
+    // stay up a bit longer, the phone asks again if it didn't get our last reply
+    internal TimeSpan CompletionRetryWindow { get; set; } = TimeSpan.FromSeconds(5);
 
     public int Port { get; }
+    internal string AuthorizationHeader => Encoding.UTF8.GetString(authorization);
 
+    // true from the first request with a good token until the phone finishes the sync, don't stop the server while it's true
+    public bool IsTransferActive => Volatile.Read(ref activeRequests) > 0 || Environment.TickCount64 < Volatile.Read(ref activeUntil);
+
+    // the server owns the certificate from now on and disposes it
     public SyncServer(string ip, string token, X509Certificate2 certificate, Func<string> getFolder, Action<string> onStatus, Action onSyncCompleted)
     {
         authorization = Encoding.UTF8.GetBytes($"Bearer {token}");
@@ -98,8 +112,20 @@ public sealed class SyncServer : IDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             var ct = timeout.Token;
-            HttpRequest? request;
-            try { request = await ParseRequestAsync(stream, ct); }
+            try
+            {
+                var request = await ReadHeadAsync(stream, ct);
+                if (request == null)
+                    return;
+                // check the token before the body, we don't want to read stuff from someone we don't know
+                if (!IsAuthorized(request))
+                {
+                    await SendResponseAsync(stream, 401, new { error = "Unauthorized" }, false, ct);
+                    return;
+                }
+                if (!await HandleAuthorizedAsync(stream, request, ct))
+                    return;
+            }
             catch (RequestTooLargeException)
             {
                 await SendResponseAsync(stream, 413, new { error = "Payload too large" }, false, ct);
@@ -110,19 +136,29 @@ public sealed class SyncServer : IDisposable
                 await SendResponseAsync(stream, 400, new { error = ex.Message }, false, ct);
                 return;
             }
-            if (request == null)
-                return;
-            var keepAlive = !request.Headers.GetValueOrDefault("Connection", "").Equals("close", StringComparison.OrdinalIgnoreCase);
-            if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(request.Headers.GetValueOrDefault("Authorization", "")), authorization))
-            {
-                await SendResponseAsync(stream, 401, new { error = "Unauthorized" }, false, ct);
-                return;
-            }
-            await ProcessRequestAsync(stream, request.Method, request.Path, request.Body, keepAlive, ct);
-            if (!keepAlive)
-                return;
         }
     }
+
+    private bool IsAuthorized(HttpRequestHead request) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(request.Headers.GetValueOrDefault("Authorization", "")), authorization);
+
+    // returns true if the connection stays open for another request
+    private async Task<bool> HandleAuthorizedAsync(Stream stream, HttpRequestHead request, CancellationToken ct)
+    {
+        Interlocked.Increment(ref activeRequests);
+        try
+        {
+            KeepActiveFor(TransferIdleLimit);
+            var body = await ReadBodyAsync(stream, request, ct);
+            var keepAlive = !request.Headers.GetValueOrDefault("Connection", "").Equals("close", StringComparison.OrdinalIgnoreCase);
+            await ProcessRequestAsync(stream, request.Method, request.Path, body, keepAlive, ct);
+            return keepAlive;
+        }
+        finally { Interlocked.Decrement(ref activeRequests); }
+    }
+
+    private void KeepActiveFor(TimeSpan duration) =>
+        Volatile.Write(ref activeUntil, Environment.TickCount64 + (long)duration.TotalMilliseconds);
 
     private async Task ProcessRequestAsync(Stream stream, string method, string path, string body, bool keepAlive, CancellationToken ct)
     {
@@ -144,7 +180,11 @@ public sealed class SyncServer : IDisposable
                         throw new InvalidDataException("Sync requires protocolVersion 2 and a complete file manifest. Update TANREN Kiroku.");
                     var metadata = JsonSerializer.Deserialize<List<SyncFileMetadata>>(files.GetRawText(), JsonDefaults.CaseInsensitive)!;
                     var result = store.Begin(metadata);
-                    onStatus($"Requesting {result.Needed.Length} file(s). Desktop data is unchanged until transfer completes.");
+                    if (result.Deleted > 0)
+                        KeepActiveFor(RemovalConfirmationLimit);
+                    onStatus(result.Deleted > 0
+                        ? $"Waiting for confirmation on the phone: {result.Deleted} file(s) would be removed from this PC."
+                        : $"Requesting {result.Needed.Length} file(s). Desktop data is unchanged until transfer completes.");
                     await SendResponseAsync(stream, 200, new { sessionId = result.SessionId, needed = result.Needed, deleted = result.Deleted }, keepAlive, ct);
                 }
                 else if (method == "POST" && path == "/sync/upload")
@@ -160,6 +200,7 @@ public sealed class SyncServer : IDisposable
                     var completion = JsonSerializer.Deserialize<CompletionRequest>(body, JsonDefaults.CaseInsensitive)
                         ?? throw new InvalidDataException("Missing completion request.");
                     var changed = store.Complete(completion.SessionId);
+                    KeepActiveFor(CompletionRetryWindow);
                     onStatus(changed ? "Sync complete! Previous data saved in sync-backups." : "Sync complete, desktop is up to date.");
                     if (changed)
                         onSyncCompleted();
@@ -181,7 +222,7 @@ public sealed class SyncServer : IDisposable
         finally { requests.Release(); }
     }
 
-    private static async Task<HttpRequest?> ParseRequestAsync(Stream stream, CancellationToken ct)
+    private static async Task<HttpRequestHead?> ReadHeadAsync(Stream stream, CancellationToken ct)
     {
         var requestLine = await ReadLineAsync(stream, ct);
         if (requestLine == null)
@@ -201,6 +242,12 @@ public sealed class SyncServer : IDisposable
             if (colon <= 0 || !headers.TryAdd(line[..colon].Trim(), line[(colon + 1)..].Trim()))
                 throw new InvalidDataException("Invalid or duplicate header.");
         }
+        return new HttpRequestHead(parts[0], parts[1], headers);
+    }
+
+    private static async Task<string> ReadBodyAsync(Stream stream, HttpRequestHead request, CancellationToken ct)
+    {
+        var headers = request.Headers;
         if (headers.ContainsKey("Transfer-Encoding") || headers.ContainsKey("Expect"))
             throw new InvalidDataException("Use Content-Length without chunked encoding or Expect.");
         var length = 0;
@@ -208,11 +255,11 @@ public sealed class SyncServer : IDisposable
             throw new InvalidDataException("Invalid Content-Length.");
         if (length > MaxBodyBytes)
             throw new RequestTooLargeException();
-        if (parts[0] == "POST" && length == 0)
+        if (request.Method == "POST" && length == 0)
             throw new InvalidDataException("POST requests require a JSON body and Content-Length.");
         var bytes = new byte[length];
         await stream.ReadExactlyAsync(bytes, ct);
-        return new HttpRequest(parts[0], parts[1], headers, Encoding.UTF8.GetString(bytes));
+        return Encoding.UTF8.GetString(bytes);
     }
 
     private static async Task<string?> ReadLineAsync(Stream stream, CancellationToken ct)
@@ -243,7 +290,7 @@ public sealed class SyncServer : IDisposable
         await stream.FlushAsync(ct);
     }
 
-    private sealed record HttpRequest(string Method, string Path, Dictionary<string, string> Headers, string Body);
+    private sealed record HttpRequestHead(string Method, string Path, Dictionary<string, string> Headers);
 
     public void Dispose()
     {
@@ -255,10 +302,14 @@ public sealed class SyncServer : IDisposable
         try { store.Dispose(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Leave recovery files in place when cleanup is blocked by a file lock or permissions.
+            // something is locked or we have no permission, leave the recovery files there
             onStatus($"Sync cleanup could not finish: {ex.Message}. Recovery files have been retained.");
         }
-        finally { requests.Release(); }
+        finally
+        {
+            requests.Release();
+            certificate.Dispose();
+        }
     }
 }
 

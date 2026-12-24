@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using Avalonia.Media;
 using TANREN_Metsuke.Models;
 using TANREN_Metsuke.Services;
@@ -25,50 +23,12 @@ public partial class SummaryView : BodyMapView
         AttachBodyMap();
     }
 
-    private SummaryViewModel? currentVm;
-
-    protected override void OnViewModelChanged()
-    {
-        if (currentVm != null)
-            currentVm.VolumesChanged -= OnVolumesChanged;
-
-        currentVm = ViewModel;
-
-        if (currentVm != null)
-        {
-            currentVm.VolumesChanged += OnVolumesChanged;
-            RefreshStats();
-        }
-    }
-
-    // refresh stats and colors when volumes change, also refresh detail if it's open to reflect new data
-    private void OnVolumesChanged()
-    {
-        RefreshStats();
-        ApplyColors();
-        RefreshOpenDetail();
-    }
-
-    private void RefreshStats()
-    {
-        if (ViewModel != null)
-            StatsText.Text = ViewModel.StatsDisplay;
-    }
-
-    protected override Color ColorForGroup(MuscleGroup group)
-    {
-        if (ViewModel == null || ViewModel.MaxMuscleVolume <= 0)
-            return BodyMapHelper.MuscleInactive;
-
-        return HeatColor(ViewModel.MuscleVolumes.GetValueOrDefault(group) / ViewModel.MaxMuscleVolume);
-    }
+    protected override Color ColorForGroup(MuscleGroup group) => HeatColor(ViewModel?.Intensity(group) ?? 0);
 
     protected override string HoverTextFor(MuscleGroup group)
     {
-        var vol = ViewModel?.MuscleVolumes.GetValueOrDefault(group) ?? 0;
-        var imperial = ViewModel?.IsImperial ?? false;
-        var volDisplay = WeightHelper.ToDisplay(vol, imperial);
-        return $"{group}  |  {volDisplay:N0} {WeightHelper.Unit(imperial)} total volume  (click for history)";
+        var volume = WeightHelper.FormatVolume(ViewModel?.VolumeOf(group) ?? 0, ViewModel?.IsImperial ?? false);
+        return $"{group}  |  {volume} total volume  (click for history)";
     }
 
     protected override string DefaultHoverText => "Hover over a muscle group for details (click to see history)";
@@ -85,7 +45,7 @@ public partial class SummaryView : BodyMapView
         DetailDaysList.ItemsSource = detailVm.Days;
     }
 
-    // heat color mapping based on percentage of max volume (simple linear interpolation between defined colors)
+    // picks the heat color from the % of the max volume (just a mix of the two closest colors)
     private static Color HeatColor(double t)
     {
         if (t < 0.01)
@@ -99,7 +59,7 @@ public partial class SummaryView : BodyMapView
         return Lerp(HeatOrange, HeatRed, (t - 0.75) / 0.25);
     }
 
-    // color interpolation helper
+    // mixes two colors
     private static Color Lerp(Color a, Color b, double t)
     {
         t = Math.Clamp(t, 0, 1);

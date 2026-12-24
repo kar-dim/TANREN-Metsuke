@@ -2,27 +2,26 @@
 
 ![Status](https://img.shields.io/badge/status-alpha-orange)
 
-**TANREN** (鍛錬) is a Japanese concept meaning the forging and tempering of metal, the repeated, deliberate process that turns raw material into something refined. Applied to training, it describes what happens when you show up consistently, lift with awareness, and build on what came before. Not motivation. Not inspiration. Work, recorded and repeated.
+**TANREN** (鍛錬) is a Japanese word for forging metal. You heat it, hit it, and repeat until it becomes something better. Training works the same way. You show up, you lift, and you build on what you did last time.
 
-**Metsuke** (目付) means gaze, or the direction of the eye. In budo, it refers to the kind of focused awareness that sees everything without fixating on any single point. This app is the eye on your training history.
+**Metsuke** (目付) means gaze. This app is where you look back at it all.
 
 <p align="center"><img src="TANREN-Metsuke/Assets/metsuke.png" alt="Metsuke" width="256" height="256"/></p>
 
 ---
 
-## What it does
+A simple workout viewer for Windows. Log your workouts on your phone with [TANREN Kiroku](https://github.com/kar-dim/TANREN-Kiroku), sync them to your PC, look at your charts. That's pretty much it!
 
-TANREN Metsuke is a simple Windows desktop app that reads workout data recorded by [TANREN Kiroku](https://github.com/kar-dim/TANREN-Kiroku) and turns it into charts, records, and a muscle heat map.
+## What you can do
 
-- **Home dashboard:** Total workouts and lifetime volume at a glance, with an interactive body map colored by training volume per muscle group. Click any muscle region to open a history panel for that group
-- **By Exercise chart:** Track max weight, max reps, or total volume over time for any exercise in your history
-- **By Workout chart:** Bar chart of session volume across your timeline, click any bar to read the full workout breakdown
-- **Weekly chart:** Aggregated volume per calendar week, showing training density over time
-- **Muscle Radar:** Spider chart of set distribution across major muscle groups, with an optional secondary muscle overlay to see full stimulus coverage
-- **Records:** Personal bests per exercise: heaviest recorded load, best set load volume, most reps, and highest single session load volume. Sets with no added weight have rep records too
-- **Sync:** Pair with TANREN Kiroku over local Wi-Fi via QR code. Transfer is TLS-encrypted and requires no internet connection (local network only)
-- **Unit support:** Switch between kg and lbs at any time
-- **Secondary muscle weight:** Adjust how much secondary muscles contribute to volume calculations
+- See which muscles you train the most (and which ones you forgot about) on a body map
+- Follow any exercise over time: max weight, max reps or total volume
+- Check your volume per workout or per week, and click a workout to see everything you did that day
+- See how your sets are split between muscle groups
+- Look up your personal records
+- Use kg or lb, and choose how much the secondary muscles count
+
+Sets with no added weight count for your rep records but not for the volume. The app doesn't know how much you weigh!
 
 ## Screenshots
 
@@ -48,15 +47,25 @@ TANREN Metsuke is a simple Windows desktop app that reads workout data recorded 
   <img src="readme_screenshots/pic7.png" width="800"/>
 </p>
 
-## Companion app
+## Getting started
 
-[TANREN Kiroku](https://github.com/kar-dim/TANREN-Kiroku) is the Android companion app for logging workouts. Kiroku (記録) means record, or documentation. It is where each session is entered, set by set.
+You need Windows 10 or newer (x64) and the [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). If you have a self-contained build, .NET is already inside.
 
-Sync is done locally over your network: Metsuke shows a QR code, scan it with Kiroku, and the transfer happens directly between phone and desktop. No internet is required. Select the LAN adapter and refresh the connection if your network changes.
+1. Open the Sync tab on your PC
+2. Scan the QR code with Kiroku on your phone
+3. That's it, go look at your charts
 
-## Desktop–Mobile Sync Protocol Specification
+Your phone and your PC need to be on the same network. If they can't find each other, pick another network adapter in the Sync tab, refresh the connection and scan the new code.
 
-Synchronization occurs strictly over the local network (Wi-Fi):
+## Your data
+
+Your workouts are plain JSON files on your PC, in `%APPDATA%/TANREN/workouts/`. No cloud, no account, no internet. They are yours, do whatever you want with them.
+
+When a sync changes something, the old files go to `%APPDATA%/TANREN/sync-backups/`. The last 20 copies stay there in case you need them. Still, keep a backup of your phone too!
+
+## How the sync works
+
+This part is for the curious. Here is what the two apps say to each other:
 
 ```mermaid
 sequenceDiagram
@@ -65,38 +74,32 @@ sequenceDiagram
     participant Desktop as TANREN-Metsuke (PC)
     participant Mobile as TANREN-Kiroku (Phone)
 
-    Desktop->>Desktop: Load or create persistent RSA-2048 X509Cert
-    Desktop->>Desktop: Bind TcpListener to dynamic port
-    Desktop->>Desktop: Render QR code on screen
-    User->>Mobile: Open Sync Screen & Scan QR
+    User->>Desktop: Open the Sync tab
+    Desktop->>Desktop: Make a new certificate (RSA-2048 X509) and token
+    Desktop->>Desktop: Start listening on a free port
+    Desktop->>Desktop: Show the QR code
+    User->>Mobile: Open the Sync screen and scan the QR code
     Mobile->>Desktop: GET /ping (TLS Pinned, Authorization: Bearer <token>)
-    Desktop-->>Mobile: 200 OK {"ok": true}
-    Mobile->>Mobile: Capture complete validated file snapshot
+    Desktop-->>Mobile: 200 OK {"ok": true, "protocolVersion": 2}
+    Mobile->>Mobile: Check all the files and take a snapshot of them
     Mobile->>Desktop: POST /sync/manifest (v2, complete=true, files + SHA256 hashes)
-    Desktop->>Desktop: Compare hashes with local files
-    Desktop->>Desktop: Plan removals, keep current files unchanged
+    Desktop->>Desktop: Compare the hashes with the local files
+    Desktop->>Desktop: Find what needs to be removed, don't touch anything yet
     Desktop-->>Mobile: 200 OK {"sessionId": "...", "needed": ["2026-09-26.json"], "deleted": 0}
-    loop For each file in needed
+    opt deleted > 0
+        Mobile->>User: Ask if it's ok to remove files from the PC
+        Note over Desktop,Mobile: Nothing else is sent until the user says yes. If they cancel, it ends here
+    end
+    loop For each needed file
         Mobile->>Desktop: POST /sync/upload {"sessionId": "...", "filename": "...", "content": {...}}
-        Desktop->>Desktop: Validate hash and JSON, stage file
+        Desktop->>Desktop: Check the hash and the JSON, put the file in a temp folder
         Desktop-->>Mobile: 200 OK {"ok": true}
     end
     Mobile->>Desktop: POST /sync/complete {"sessionId": "..."}
-    Desktop->>Desktop: Commit snapshot, archive previous dataset
-    Desktop->>Desktop: Reload UI once if data changed
-    Desktop-->>Mobile: 200 OK {"ok": true, "protocolVersion": 2}
+    Desktop->>Desktop: Swap in the new data, keep the old data as a backup
+    Desktop->>Desktop: Reload the UI once if something changed
+    Desktop-->>Mobile: 200 OK {"ok": true}
     Mobile-->>User: "Sync Complete!"
 ```
 
-## Requirements
-
-- Windows 10 or later (x64)
-- [.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for framework-dependent builds (self-contained builds include it)
-
-## Data
-
-All data is stored locally as plain JSON files. No cloud, no account required. You own your data and can back it up, transfer it, or inspect it at any time.
-
-Workouts live in `%APPDATA%/TANREN/workouts/`. Each changed sync retains the previous complete dataset in `%APPDATA%/TANREN/sync-backups/`. These copies are local recovery snapshots, not a substitute for an independent phone backup. Interrupted directory swaps are recovered on startup. Invalid local workout files are skipped with a visible warning.
-
-Weights are stored in kg. Zero means no recorded extra load: these sets count toward rep records and radar set distribution, but contribute zero to recorded load volume and the volume heat map. The app does not infer body weight or effective resistance.
+The connection is encrypted, with a new certificate and a new token every time. The PC only listens while the Sync tab is open, but if you leave in the middle of a transfer it will finish first. And if a transfer fails or gets cancelled, the data on your PC stays as it was.

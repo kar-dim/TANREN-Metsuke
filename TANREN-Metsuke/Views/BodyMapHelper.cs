@@ -1,5 +1,7 @@
 using System;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using TANREN_Metsuke.Models;
 using TANREN_Metsuke.Theme;
 
@@ -13,6 +15,9 @@ internal static class BodyMapHelper
 {
     internal static readonly Color MuscleInactive = Color.Parse(Palette.MuscleInactive);
     internal static readonly Color BodyLabelGray = Color.Parse(Palette.BodyLabelGray);
+
+    // big image (2000x2000), load it once and share it between the two body maps
+    public static Bitmap BodyImage { get; } = new(AssetLoader.Open(new Uri("avares://TANREN-Metsuke/Assets/body.png")));
 
     // define all muscle regions with their position, size, shape, and other properties
     internal static RegionDef[] AllRegions() =>

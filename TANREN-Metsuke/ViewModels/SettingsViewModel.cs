@@ -6,7 +6,7 @@ namespace TANREN_Metsuke.ViewModels;
 
 public enum SecondaryContribution { Full, Half, Off }
 
-// ViewModel for the settings page, which allows the user to change the application's settings
+// view model for the settings page
 public class SettingsViewModel(AppSettings settings, Action<double> onSecondaryChanged, Action onUnitChanged) : ViewModelBase
 {
     private SecondaryContribution secondary = settings.SecondaryContribution switch
@@ -25,7 +25,12 @@ public class SettingsViewModel(AppSettings settings, Action<double> onSecondaryC
 
     public bool UseImperial => settings.UseImperial;
 
-    public double CurrentSecondaryWeight => SecondaryWeight();
+    public double CurrentSecondaryWeight => secondary switch
+    {
+        SecondaryContribution.Full => 1.0,
+        SecondaryContribution.Half => 0.5,
+        _ => 0.0
+    };
 
     private void SetSecondary(SecondaryContribution s)
     {
@@ -36,26 +41,19 @@ public class SettingsViewModel(AppSettings settings, Action<double> onSecondaryC
             SecondaryContribution.Off => 0,
             _ => 50
         };
-        settings.IsDirty = true; //user changed a value, so we need to save the settings when the app closes
+        settings.IsDirty = true; //user changed a value, we need to save the settings when the app closes
         this.RaisePropertyChanged(nameof(IsSecondaryFull));
         this.RaisePropertyChanged(nameof(IsSecondaryHalf));
         this.RaisePropertyChanged(nameof(IsSecondaryOff));
-        onSecondaryChanged(SecondaryWeight());
+        onSecondaryChanged(CurrentSecondaryWeight);
     }
 
     private void SetUnit(bool imperial)
     {
         settings.UseImperial = imperial;
-        settings.IsDirty = true; //user changed a value, so we need to save the settings when the app closes
+        settings.IsDirty = true; //user changed a value, we need to save the settings when the app closes
         this.RaisePropertyChanged(nameof(IsKg));
         this.RaisePropertyChanged(nameof(IsLb));
         onUnitChanged();
     }
-
-    private double SecondaryWeight() => secondary switch
-    {
-        SecondaryContribution.Full => 1.0,
-        SecondaryContribution.Half => 0.5,
-        _ => 0.0
-    };
 }

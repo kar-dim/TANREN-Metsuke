@@ -7,61 +7,53 @@ using TANREN_Metsuke.Services;
 
 namespace TANREN_Metsuke.ViewModels;
 
-// ViewModel for summarizing workout sessions, showing total volume and muscle group breakdowns
-public class SummaryViewModel : ViewModelBase
+// view model for the home page, shows the total volume and the volume of each muscle group
+public class SummaryViewModel : ViewModelBase, IBodyMapSource
 {
     private readonly List<WorkoutSession> sessions;
-    private bool imperial;
+    private readonly double totalVolume;
     private double secondaryWeight;
+    private Dictionary<MuscleGroup, double> muscleVolumes = [];
+    private double maxMuscleVolume;
 
-    public int TotalSessions { get; }
-    public bool IsImperial => imperial;
-    public Dictionary<MuscleGroup, double> MuscleVolumes { get; private set; } = [];
-    public double TotalVolume { get; }
-    public double MaxMuscleVolume { get; private set; }
+    public bool IsImperial { get; private set; }
 
     public string StatsDisplay =>
-        $"{TotalSessions} sessions  |  {WeightHelper.ToDisplay(TotalVolume, imperial):N0} {WeightHelper.Unit(imperial)} total volume";
+        $"{sessions.Count} sessions  |  {WeightHelper.FormatVolume(totalVolume, IsImperial)} total volume";
 
-    public event Action? VolumesChanged;
+    public event Action? DataChanged;
 
     public SummaryViewModel(List<WorkoutSession> sessions, double secondaryWeight, bool imperial = false)
     {
         this.sessions = sessions;
-        this.secondaryWeight = secondaryWeight;
-        this.imperial = imperial;
-        TotalSessions = sessions.Count;
-        TotalVolume = sessions.Sum(s => s.TotalVolume);
-        UpdateVolumes(secondaryWeight);
+        IsImperial = imperial;
+        totalVolume = sessions.Sum(s => s.TotalVolume);
+        Recompute(secondaryWeight);
     }
 
-    public void Recompute(double secondaryWeight)
+    public void Recompute(double weight)
     {
-        this.secondaryWeight = secondaryWeight;
-        UpdateVolumes(secondaryWeight);
-        this.RaisePropertyChanged(nameof(StatsDisplay));
-        VolumesChanged?.Invoke();
+        secondaryWeight = weight;
+        muscleVolumes = VolumeCalculator.ComputeVolumes(sessions, weight);
+        maxMuscleVolume = muscleVolumes.Values.DefaultIfEmpty(0).Max();
+        DataChanged?.Invoke();
     }
 
     public void UpdateImperial(bool useImperial)
     {
-        imperial = useImperial;
-        this.RaisePropertyChanged(nameof(IsImperial));
+        IsImperial = useImperial;
         this.RaisePropertyChanged(nameof(StatsDisplay));
-        VolumesChanged?.Invoke();
+        DataChanged?.Invoke();
     }
 
-    private void UpdateVolumes(double weight)
-    {
-        MuscleVolumes = VolumeCalculator.ComputeVolumes(sessions, weight);
-        MaxMuscleVolume = MuscleVolumes.Values.DefaultIfEmpty(0).Max();
-    }
+    public double VolumeOf(MuscleGroup muscle) => muscleVolumes.GetValueOrDefault(muscle);
+
+    // volume compared to the most trained muscle (0 to 1), for the heat map
+    public double Intensity(MuscleGroup muscle) => maxMuscleVolume > 0 ? VolumeOf(muscle) / maxMuscleVolume : 0;
 
     public MuscleDetailViewModel CreateDetailViewModel(MuscleGroup muscle)
     {
-        var includeSecondary = secondaryWeight > 0;
-        var history = VolumeCalculator.GetHistoryForMuscle(sessions, muscle, includeSecondary);
-        var volume = MuscleVolumes.GetValueOrDefault(muscle);
-        return new MuscleDetailViewModel(muscle, volume, history, imperial);
+        var history = VolumeCalculator.GetHistoryForMuscle(sessions, muscle, includeSecondary: secondaryWeight > 0);
+        return new MuscleDetailViewModel(muscle, VolumeOf(muscle), history, IsImperial);
     }
 }
